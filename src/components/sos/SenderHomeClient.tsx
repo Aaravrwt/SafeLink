@@ -611,14 +611,6 @@ export function SenderHomeClient() {
           </div>
         </div>
 
-        <div className="mx-auto w-full max-w-md text-center">
-          <a
-            href="tel:112"
-            className="inline-block rounded-xl border border-zinc-800 px-4 py-2.5 text-xs font-medium text-zinc-400 hover:text-white"
-          >
-            Emergency Fallback: Call 112
-          </a>
-        </div>
       </main>
     );
   }
@@ -767,12 +759,6 @@ export function SenderHomeClient() {
             >
               I&apos;m safe (send follow-up)
             </button>
-            <a
-              href="tel:112"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm font-semibold text-zinc-200"
-            >
-              Call 112
-            </a>
             <button
               type="button"
               onClick={() => {
@@ -832,13 +818,6 @@ export function SenderHomeClient() {
                 Call Recipient
               </a>
             )}
-
-            <a
-              href="tel:112"
-              className="w-full rounded-xl border border-red-700 bg-red-950/60 px-4 py-3.5 text-center text-base font-bold text-red-200"
-            >
-              Call 112
-            </a>
 
             <button
               type="button"
@@ -1008,12 +987,16 @@ export function SenderHomeClient() {
       </div>
 
       <footer className="mx-auto flex w-full max-w-md items-center justify-between border-t border-zinc-900 pt-4 text-xs text-zinc-500">
-        <a
-          href="tel:112"
-          className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-semibold text-zinc-300 hover:text-white"
-        >
-          Call 112 (Fallback)
-        </a>
+        {deviceConfig?.fallbackRecipientPhone ? (
+          <a
+            href={`tel:${deviceConfig.fallbackRecipientPhone}`}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-semibold text-zinc-300 hover:text-white"
+          >
+            Call Recipient
+          </a>
+        ) : (
+          <span />
+        )}
         <Link href="/recipient/login" className="hover:text-zinc-300">
           Recipient Dashboard →
         </Link>
