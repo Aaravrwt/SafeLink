@@ -56,8 +56,7 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           error: 'DATABASE_NOT_READY',
-          message:
-            'Database schema or service key is not ready (run 0001_initial_schema.sql in Supabase SQL Editor).',
+          message: `Supabase error: ${ipLimit.errorMessage ?? 'Database schema or service key is not ready.'}`,
         },
         { status: 503 }
       );
