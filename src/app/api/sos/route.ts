@@ -87,6 +87,12 @@ export async function POST(req: NextRequest) {
   }
 
   const deviceLimit = await checkRateLimit(`sos:device:${device.deviceId}`, 60, 15);
+  if (deviceLimit.errored) {
+    return NextResponse.json(
+      { ok: false, error: 'DATABASE_NOT_READY', message: 'Rate-limit store unavailable.' },
+      { status: 503 }
+    );
+  }
   if (!deviceLimit.allowed) {
     await writeAuditLog({
       eventType: 'sos.rate_limited',

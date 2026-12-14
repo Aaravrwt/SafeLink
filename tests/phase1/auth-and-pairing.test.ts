@@ -346,4 +346,30 @@ describe('Phase 1 Recipient Auth & Device Pairing', () => {
     expect(setCookie).toContain(`safelink_device_session=${rawToken}`);
     expect(setCookie).toContain('Max-Age=34560000');
   });
+
+  it('returns 503 DATABASE_NOT_READY instead of misleading 429 when rate-limit RPC errors', async () => {
+    mockCheckRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      errored: true,
+      errorMessage: 'Could not find the function public.check_rate_limit',
+      remaining: 0,
+      resetAt: new Date().toISOString(),
+    });
+
+    const req = new NextRequest('http://localhost:3000/api/pairing/redeem', {
+      method: 'POST',
+      headers: {
+        host: 'localhost:3000',
+        origin: 'http://localhost:3000',
+        'x-forwarded-for': '203.0.113.10',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ code: '2X3L-7DBS-8QRY-7XS4' }),
+    });
+
+    const res = await redeemPairing(req);
+    expect(res.status).toBe(503);
+    const json = await res.json();
+    expect(json.error).toBe('DATABASE_NOT_READY');
+  });
 });

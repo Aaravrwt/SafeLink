@@ -62,6 +62,8 @@ export function getClientIpHash(req: NextRequest): string | null {
 
 export interface RateLimitResult {
   allowed: boolean;
+  errored?: boolean;
+  errorMessage?: string;
   remaining: number;
   resetAt: string;
 }
@@ -79,9 +81,11 @@ export async function checkRateLimit(
   });
 
   if (error || !data || !Array.isArray(data) || data.length === 0) {
-    // Fail closed on security checks when rate-limit store errors
+    // Fail closed, but surface that the rate-limit store errored so callers return 503 instead of a misleading 429
     return {
       allowed: false,
+      errored: true,
+      errorMessage: error?.message ?? 'RATE_LIMIT_STORE_UNAVAILABLE',
       remaining: 0,
       resetAt: new Date(Date.now() + windowSeconds * 1000).toISOString(),
     };
@@ -90,6 +94,7 @@ export async function checkRateLimit(
   const row = data[0] as { allowed: boolean; remaining: number; reset_at: string };
   return {
     allowed: row.allowed,
+    errored: false,
     remaining: row.remaining,
     resetAt: row.reset_at,
   };

@@ -51,6 +51,17 @@ export async function POST(req: NextRequest) {
 
   if (ipHash) {
     const ipLimit = await checkRateLimit(`login:ip:${ipHash}`, 900, 15);
+    if (ipLimit.errored) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'DATABASE_NOT_READY',
+          message:
+            'Database schema or service key is not ready (run 0001_initial_schema.sql in Supabase SQL Editor).',
+        },
+        { status: 503 }
+      );
+    }
     if (!ipLimit.allowed) {
       await writeAuditLog({
         eventType: 'recipient.login_rate_limited',

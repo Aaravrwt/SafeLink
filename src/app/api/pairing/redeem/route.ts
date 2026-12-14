@@ -49,7 +49,18 @@ export async function POST(req: NextRequest) {
   }
 
   if (ipHash) {
-    const limit = await checkRateLimit(`pairing:redeem:${ipHash}`, 900, 6);
+    const limit = await checkRateLimit(`pairing:redeem:v2:${ipHash}`, 60, 25);
+    if (limit.errored) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'DATABASE_NOT_READY',
+          message:
+            'Database schema or service key is not ready (run 0001_initial_schema.sql in Supabase SQL Editor).',
+        },
+        { status: 503 }
+      );
+    }
     if (!limit.allowed) {
       await writeAuditLog({
         eventType: 'pairing.redeem_rate_limited',
@@ -59,8 +70,8 @@ export async function POST(req: NextRequest) {
         outcome: 'rate_limited',
       });
       return NextResponse.json(
-        { ok: false, error: 'RATE_LIMITED', message: 'Too many attempts. Wait 15 minutes.' },
-        { status: 429, headers: { 'Retry-After': '120' } }
+        { ok: false, error: 'RATE_LIMITED', message: 'Too many attempts. Please wait 1 minute.' },
+        { status: 429, headers: { 'Retry-After': '60' } }
       );
     }
   }
