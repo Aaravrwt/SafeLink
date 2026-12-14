@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import {
   RecipientDashboardClient,
   type AuditSummary,
+  type OutboxSummary,
   type PairedDeviceSummary,
   type RecipientSummary,
   type SessionSummary,
@@ -31,7 +32,7 @@ async function RecipientDashboardLoader() {
     admin
       .from('emergency_sessions')
       .select(
-        'id, status, trigger_type, is_test_mode, is_silent_mode, location_status, audio_status, server_received_at, dispatch_at, cancelled_at, safe_reported_at'
+        'id, status, trigger_type, is_test_mode, is_silent_mode, location_status, audio_status, server_received_at, dispatch_at, cancelled_at, acknowledged_at, safe_reported_at'
       )
       .order('server_received_at', { ascending: false })
       .limit(20),
@@ -46,6 +47,22 @@ async function RecipientDashboardLoader() {
   const productionRecipient = recipients.find((r) => !r.is_test_recipient) ?? null;
   const testRecipient = recipients.find((r) => r.is_test_recipient) ?? null;
 
+  const rawSessions = (sessionsRes.data ?? []) as SessionSummary[];
+  const sessionIds = rawSessions.map((s) => s.id);
+  let outboxRows: OutboxSummary[] = [];
+  if (sessionIds.length > 0) {
+    const outboxRes = await admin
+      .from('notification_outbox')
+      .select('id, session_id, channel, outbox_kind, outbox_state, delivery_status, attempt_count, last_error')
+      .in('session_id', sessionIds);
+    outboxRows = (outboxRes.data ?? []) as OutboxSummary[];
+  }
+
+  const sessions = rawSessions.map((s) => ({
+    ...s,
+    outbox: outboxRows.filter((o) => o.session_id === s.id),
+  }));
+
   return (
     <RecipientDashboardClient
       recipientDisplayName={recipient.displayName}
@@ -53,7 +70,7 @@ async function RecipientDashboardLoader() {
       devices={(devicesRes.data ?? []) as PairedDeviceSummary[]}
       productionRecipient={productionRecipient}
       testRecipient={testRecipient}
-      sessions={(sessionsRes.data ?? []) as SessionSummary[]}
+      sessions={sessions}
       auditLogs={(auditRes.data ?? []) as AuditSummary[]}
     />
   );

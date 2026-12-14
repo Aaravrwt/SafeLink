@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateSenderDevice } from '@/lib/auth/device';
+import { processDueOutboxJobs } from '@/lib/notifications/dispatcher';
 import { enforceHttps } from '@/lib/security/http';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 
@@ -68,6 +69,11 @@ export async function GET(
 
     if (dispatchError) {
       dispatchErrorMessage = dispatchError.message;
+    } else {
+      await processDueOutboxJobs({
+        sessionId: id,
+        appOrigin: req.nextUrl.origin,
+      });
     }
 
     const refreshed = await admin

@@ -15,6 +15,11 @@ vi.mock('@/lib/auth/device', () => ({
   hashDeviceToken: (v: string) => `hash:${v}`,
 }));
 
+const mockProcessDueOutboxJobs = vi.fn();
+vi.mock('@/lib/notifications/dispatcher', () => ({
+  processDueOutboxJobs: (...args: unknown[]) => mockProcessDueOutboxJobs(...args),
+}));
+
 vi.mock('@/lib/security/http', async () => {
   const actual = await vi.importActual<typeof import('@/lib/security/http')>('@/lib/security/http');
   return {
@@ -83,6 +88,7 @@ describe('Phase 1 SOS API flow', () => {
       remaining: 14,
       resetAt: new Date(Date.now() + 60_000).toISOString(),
     });
+    mockProcessDueOutboxJobs.mockResolvedValue([]);
     mockWriteAuditLog.mockResolvedValue(undefined);
   });
 
@@ -262,25 +268,24 @@ describe('Phase 1 SOS API flow', () => {
 
   it('send-now accelerates dispatch_at and status endpoint confirms sent only when outbox exists', async () => {
     const id = '55555555-5555-4555-8555-555555555555';
-    mockRpc.mockResolvedValueOnce({
-      data: [
-        {
-          accepted: true,
-          error_code: null,
-          status: 'pending_cancel_window',
-          dispatch_at: '2026-12-12T00:00:00.000Z',
-        },
-      ],
-      error: null,
-    });
+    mockRpc
+      .mockResolvedValueOnce({
+        data: [
+          {
+            accepted: true,
+            error_code: null,
+            status: 'pending_cancel_window',
+            dispatch_at: '2026-12-12T00:00:00.000Z',
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: [{ session_id: id, recipient_id: 'rec-1', is_test_mode: false }],
+        error: null,
+      });
 
-    const sendNowRes = await sendNowSos(
-      makeRequest(`http://localhost:3000/api/sos/${id}/send-now`),
-      { params: Promise.resolve({ id }) }
-    );
-    expect(sendNowRes.status).toBe(200);
-
-    // Mock GET /api/sos/[id] returning confirmed queued state + 3 outbox rows
+    // Mock GET /api/sos/[id] and send-now status lookup returning confirmed queued state + 3 outbox rows
     mockFrom.mockImplementation((table: string) => {
       if (table === 'emergency_sessions') {
         return {
@@ -318,6 +323,17 @@ describe('Phase 1 SOS API flow', () => {
       throw new Error(`Unexpected table ${table}`);
     });
 
+    const sendNowRes = await sendNowSos(
+      makeRequest(`http://localhost:3000/api/sos/${id}/send-now`),
+      { params: Promise.resolve({ id }) }
+    );
+    expect(sendNowRes.status).toBe(200);
+    const sendNowJson = await sendNowRes.json();
+    expect(sendNowJson.alertConfirmedSent).toBe(true);
+    expect(mockProcessDueOutboxJobs).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: id })
+    );
+
     const statusRes = await getSosStatus(
       makeRequest(`http://localhost:3000/api/sos/${id}`, { method: 'GET' }),
       { params: Promise.resolve({ id }) }
@@ -326,5 +342,70 @@ describe('Phase 1 SOS API flow', () => {
     const statusJson = await statusRes.json();
     expect(statusJson.alertConfirmedSent).toBe(true);
     expect(statusJson.outboxQueuedCount).toBe(3);
+  });
+
+  it('supports instant_dispatch=true on POST /api/sos for zero-delay parallel delivery', async () => {
+    const eventId = '66666666-6666-4666-8666-666666666666';
+    mockRpc
+      .mockResolvedValueOnce({
+        data: [
+          {
+            deduplicated: false,
+            conflict_reason: null,
+            session_id: eventId,
+            status: 'pending_cancel_window',
+            server_received_at: '2026-12-14T17:30:00.000Z',
+            dispatch_at: '2026-12-14T17:30:07.000Z',
+            is_test_mode: false,
+            is_silent_mode: false,
+            location_status: 'unavailable',
+            audio_status: 'not_enabled',
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: [{ accepted: true, error_code: null, status: 'pending_cancel_window', dispatch_at: '2026-12-14T17:30:00.000Z' }],
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: [{ session_id: eventId, recipient_id: 'rec-1', is_test_mode: false }],
+        error: null,
+      });
+
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'emergency_sessions') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { status: 'active', dispatch_at: '2026-12-14T17:30:00.000Z' },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table ${table}`);
+    });
+
+    const res = await createSos(
+      makeRequest('http://localhost:3000/api/sos', {
+        body: {
+          event_id: eventId,
+          idempotency_key: `${eventId}:create`,
+          trigger_type: 'hold_button',
+          instant_dispatch: true,
+        },
+      })
+    );
+
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.alertConfirmedSent).toBe(true);
+    expect(json.session.status).toBe('active');
+    expect(mockProcessDueOutboxJobs).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: eventId })
+    );
   });
 });

@@ -20,6 +20,17 @@ export interface RecipientSummary {
   is_test_recipient: boolean;
 }
 
+export interface OutboxSummary {
+  id: string;
+  session_id: string;
+  channel: 'voice' | 'sms' | 'email';
+  outbox_kind: string;
+  outbox_state: string;
+  delivery_status: string;
+  attempt_count: number;
+  last_error: string | null;
+}
+
 export interface SessionSummary {
   id: string;
   status: string;
@@ -31,7 +42,9 @@ export interface SessionSummary {
   server_received_at: string;
   dispatch_at: string;
   cancelled_at: string | null;
+  acknowledged_at: string | null;
   safe_reported_at: string | null;
+  outbox?: OutboxSummary[];
 }
 
 export interface AuditSummary {
@@ -142,6 +155,11 @@ export function RecipientDashboardClient({
   async function handleLogout() {
     await fetch('/api/auth/recipient/logout', { method: 'POST' });
     router.push('/recipient/login');
+    router.refresh();
+  }
+
+  async function handleAcknowledge(sessionId: string) {
+    await fetch(`/api/sessions/${sessionId}/acknowledge`, { method: 'POST' });
     router.refresh();
   }
 
@@ -314,36 +332,89 @@ export function RecipientDashboardClient({
         {sessions.length === 0 ? (
           <p className="mt-2 text-sm text-zinc-500">No emergency sessions recorded yet.</p>
         ) : (
-          <div className="mt-3 space-y-2">
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-sm"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-zinc-400">{s.id}</span>
-                    {s.is_test_mode && (
-                      <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs font-semibold text-amber-300">
-                        TEST MODE
+          <div className="mt-3 space-y-3">
+            {sessions.map((s) => {
+              const canAcknowledge = [
+                'pending_cancel_window',
+                'notifications_queued',
+                'dispatching',
+                'active',
+              ].includes(s.status);
+
+              return (
+                <div
+                  key={s.id}
+                  className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-zinc-400">{s.id}</span>
+                        {s.is_test_mode && (
+                          <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs font-semibold text-amber-300">
+                            TEST MODE
+                          </span>
+                        )}
+                        {s.is_silent_mode && (
+                          <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+                            SILENT
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Received: {new Date(s.server_received_at).toLocaleString()} · Location:{' '}
+                        {s.location_status} · Audio: {s.audio_status}
+                        {s.acknowledged_at
+                          ? ` · Acknowledged: ${new Date(s.acknowledged_at).toLocaleString()}`
+                          : ''}
+                        {s.safe_reported_at
+                          ? ` · Safe reported: ${new Date(s.safe_reported_at).toLocaleString()}`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {canAcknowledge && (
+                        <button
+                          type="button"
+                          onClick={() => handleAcknowledge(s.id)}
+                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-white hover:bg-emerald-500"
+                        >
+                          I HAVE RECEIVED THIS SOS
+                        </button>
+                      )}
+                      <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-xs text-white">
+                        {s.status}
                       </span>
-                    )}
-                    {s.is_silent_mode && (
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
-                        SILENT
-                      </span>
-                    )}
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    Received: {new Date(s.server_received_at).toLocaleString()} · Location:{' '}
-                    {s.location_status} · Audio: {s.audio_status}
-                  </p>
+
+                  {s.outbox && s.outbox.length > 0 && (
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                      {s.outbox.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold uppercase text-zinc-200">
+                              {item.channel}
+                              {item.outbox_kind !== 'initial' ? ` (${item.outbox_kind})` : ''}
+                            </span>
+                            <span className="font-mono text-zinc-300">{item.delivery_status}</span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-zinc-500">
+                            state: {item.outbox_state} · attempts: {item.attempt_count}
+                          </p>
+                          {item.last_error && (
+                            <p className="mt-1 text-[11px] text-amber-300">{item.last_error}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-xs text-white">
-                  {s.status}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

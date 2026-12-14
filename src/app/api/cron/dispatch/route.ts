@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { processDueOutboxJobs } from '@/lib/notifications/dispatcher';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 
 function verifyBearerSecret(authHeader: string | null, expectedSecret: string): boolean {
@@ -15,12 +16,7 @@ function verifyBearerSecret(authHeader: string | null, expectedSecret: string): 
   return crypto.timingSafeEqual(a, b);
 }
 
-/**
- * Authoritative server-side dispatch worker endpoint.
- * Picks up due emergency_sessions whose 7-second cancel window expired without cancellation
- * and atomically queues Voice, SMS, and Email outbox jobs in one transaction.
- */
-export async function POST(req: NextRequest) {
+async function runDispatchWorker(req: NextRequest) {
   const expectedSecret = process.env.WORKER_CRON_SECRET;
   if (!expectedSecret) {
     return NextResponse.json(
@@ -47,9 +43,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const deliveries = await processDueOutboxJobs({
+    appOrigin: req.nextUrl.origin,
+    limit: 30,
+  });
+
   return NextResponse.json({
     ok: true,
     workerId,
     queuedSessions: data ?? [],
+    deliveries,
   });
+}
+
+export async function POST(req: NextRequest) {
+  return runDispatchWorker(req);
+}
+
+export async function GET(req: NextRequest) {
+  return runDispatchWorker(req);
 }

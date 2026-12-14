@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateSenderDevice } from '@/lib/auth/device';
+import { processDueOutboxJobs } from '@/lib/notifications/dispatcher';
 import {
   checkRateLimit,
   enforceHttps,
@@ -27,6 +28,7 @@ const createSosSchema = z.object({
     .default('hold_button'),
   is_test_mode: z.boolean().default(false),
   is_silent_mode: z.boolean().default(false),
+  instant_dispatch: z.boolean().default(false),
   client_created_at: z.string().datetime({ offset: true }).optional(),
   location: locationSchema.nullable().optional(),
 });
@@ -235,16 +237,52 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  let sessionStatus = row.status;
+  let dispatchAt = row.dispatch_at;
+  let alertConfirmedSent = false;
+  let dispatchErrorMessage: string | null = null;
+
+  if (payload.instant_dispatch && row.session_id && row.status === 'pending_cancel_window') {
+    await supabase.rpc('send_now_emergency_session', {
+      p_session_id: row.session_id,
+      p_sender_device_id: device.deviceId,
+    });
+    const { error: dispatchRpcError } = await supabase.rpc('dispatch_due_emergency_sessions', {
+      p_worker_id: 'instant-sos-dispatch',
+      p_limit: 5,
+    });
+    if (dispatchRpcError) {
+      dispatchErrorMessage = dispatchRpcError.message;
+    } else {
+      await processDueOutboxJobs({
+        sessionId: row.session_id,
+        appOrigin: req.nextUrl.origin,
+      });
+      const { data: latest } = await supabase
+        .from('emergency_sessions')
+        .select('status, dispatch_at')
+        .eq('id', row.session_id)
+        .maybeSingle();
+      if (latest) {
+        sessionStatus = latest.status as string;
+        dispatchAt = latest.dispatch_at as string;
+      }
+      alertConfirmedSent = true;
+    }
+  }
+
   return NextResponse.json(
     {
       ok: true,
       deduplicated: row.deduplicated,
+      alertConfirmedSent,
+      dispatchError: dispatchErrorMessage,
       session: {
         id: row.session_id,
-        status: row.status,
+        status: sessionStatus,
         server_received_at: row.server_received_at,
-        dispatch_at: row.dispatch_at,
-        cancel_window_ms: 7000,
+        dispatch_at: dispatchAt,
+        cancel_window_ms: payload.instant_dispatch ? 0 : 7000,
         is_test_mode: row.is_test_mode,
         is_silent_mode: row.is_silent_mode,
         location_status: row.location_status,

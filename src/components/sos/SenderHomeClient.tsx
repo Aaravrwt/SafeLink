@@ -49,6 +49,7 @@ export function SenderHomeClient() {
 
   const [isTestMode, setIsTestMode] = useState(false);
   const [isSilentMode, setIsSilentMode] = useState(false);
+  const [instantDispatch, setInstantDispatch] = useState(true);
   const [editingLabel, setEditingLabel] = useState(false);
   const [labelDraft, setLabelDraft] = useState('');
 
@@ -274,6 +275,7 @@ export function SenderHomeClient() {
             trigger_type: sos.triggerType,
             is_test_mode: sos.isTestMode,
             is_silent_mode: sos.isSilentMode,
+            instant_dispatch: instantDispatch,
             client_created_at: sos.clientCreatedAt,
             location: sos.location
               ? {
@@ -306,10 +308,11 @@ export function SenderHomeClient() {
         const clockOffsetMs = Number.isFinite(serverReceivedMs)
           ? serverReceivedMs - Date.now()
           : 0;
+        const confirmedImmediate = Boolean(data.alertConfirmedSent);
         await saveLocalSosEvent({
           event_id: sos.eventId,
           idempotency_key: sos.idempotencyKey,
-          local_state: 'pending_cancel_window',
+          local_state: confirmedImmediate ? 'alert_sent_confirmed' : 'pending_cancel_window',
           server_status: data.session.status,
           trigger_type: sos.triggerType,
           is_test_mode: sos.isTestMode,
@@ -331,10 +334,13 @@ export function SenderHomeClient() {
                 dispatchAtMs: Number.isFinite(serverDispatchMs)
                   ? serverDispatchMs
                   : prev.dispatchAtMs,
-                errorDetail: null,
+                errorDetail: data.dispatchError ?? null,
               }
             : prev
         );
+        if (confirmedImmediate) {
+          setPhase('sent_confirmed');
+        }
         return true;
       } catch {
         setActiveSos((prev) =>
@@ -349,7 +355,7 @@ export function SenderHomeClient() {
         return false;
       }
     },
-    []
+    [instantDispatch]
   );
 
   const triggerSos = useCallback(async () => {
@@ -383,7 +389,7 @@ export function SenderHomeClient() {
     };
 
     setActiveSos(initialSos);
-    setPhase('countdown');
+    setPhase(instantDispatch ? 'confirming' : 'countdown');
 
     // Silent SOS mode: no sound or vibration
     if (!isSilentMode && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -409,8 +415,11 @@ export function SenderHomeClient() {
       updated_at: nowIso,
     });
 
-    await submitSosToServer(initialSos);
-  }, [isSilentMode, isTestMode, latestLocation, refreshCachedGpsNonBlocking, submitSosToServer]);
+    const ok = await submitSosToServer(initialSos);
+    if (instantDispatch && !ok) {
+      setPhase('not_yet_sent');
+    }
+  }, [instantDispatch, isSilentMode, isTestMode, latestLocation, refreshCachedGpsNonBlocking, submitSosToServer]);
 
   function startHold() {
     if (isHolding) return;
@@ -511,7 +520,17 @@ export function SenderHomeClient() {
     }
 
     try {
-      await fetch(`/api/sos/${activeSos.eventId}/send-now`, { method: 'POST' });
+      const res = await fetch(`/api/sos/${activeSos.eventId}/send-now`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.alertConfirmedSent) {
+          setActiveSos((prev) =>
+            prev ? { ...prev, serverStatus: data.status ?? 'active' } : prev
+          );
+          setPhase('sent_confirmed');
+          return;
+        }
+      }
     } catch {
       setPhase('not_yet_sent');
       return;
@@ -926,6 +945,18 @@ export function SenderHomeClient() {
           >
             {isSilentMode ? 'Silent SOS: ON' : 'Silent SOS: OFF'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setInstantDispatch((v) => !v)}
+            className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              instantDispatch
+                ? 'border-red-500 bg-red-950/70 text-red-200'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300'
+            }`}
+          >
+            {instantDispatch ? 'Instant Send: ON' : '7s Cancel: ON'}
+          </button>
         </div>
 
         {isSilentMode && (
@@ -981,8 +1012,10 @@ export function SenderHomeClient() {
           </span>
         </button>
         <p className="mt-4 text-center text-xs text-zinc-500">
-          Hold for 1 second to start a 7-second cancellable countdown. Works even without GPS or
-          microphone permissions.
+          {instantDispatch
+            ? 'Hold for 1 second to immediately send SMS, Email, and Voice Call.'
+            : 'Hold for 1 second to start a 7-second cancellable countdown.'}{' '}
+          Works even without GPS or microphone permissions.
         </p>
       </div>
 

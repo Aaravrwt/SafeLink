@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateSenderDevice } from '@/lib/auth/device';
+import { processDueOutboxJobs } from '@/lib/notifications/dispatcher';
 import {
   checkRateLimit,
   enforceHttps,
@@ -60,16 +61,41 @@ export async function POST(
     return NextResponse.json({ ok: false, error: row.error_code }, { status });
   }
 
-  await admin.rpc('dispatch_due_emergency_sessions', {
+  const { error: dispatchRpcError } = await admin.rpc('dispatch_due_emergency_sessions', {
     p_worker_id: 'send-now-handoff',
     p_limit: 5,
   });
 
+  if (dispatchRpcError) {
+    return NextResponse.json(
+      {
+        ok: true,
+        status: row.status,
+        dispatch_at: row.dispatch_at,
+        alertConfirmedSent: false,
+        dispatchError: dispatchRpcError.message,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  await processDueOutboxJobs({
+    sessionId: id,
+    appOrigin: req.nextUrl.origin,
+  });
+
+  const { data: latest } = await admin
+    .from('emergency_sessions')
+    .select('status')
+    .eq('id', id)
+    .maybeSingle();
+
   return NextResponse.json(
     {
       ok: true,
-      status: row.status,
+      status: (latest?.status as string | undefined) ?? row.status,
       dispatch_at: row.dispatch_at,
+      alertConfirmedSent: true,
     },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
   );

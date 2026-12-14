@@ -477,6 +477,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_now timestamptz := now();
   v_window_start timestamptz;
@@ -538,6 +539,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_now timestamptz := now();
   v_dispatch_at timestamptz := v_now + interval '7 seconds';
@@ -748,6 +750,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_session public.emergency_sessions%rowtype;
   v_now timestamptz := now();
@@ -838,6 +841,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_session public.emergency_sessions%rowtype;
   v_now timestamptz := now();
@@ -913,6 +917,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_now timestamptz := now();
   v_row record;
@@ -988,6 +993,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_column
 declare
   v_session public.emergency_sessions%rowtype;
   v_now timestamptz := now();
