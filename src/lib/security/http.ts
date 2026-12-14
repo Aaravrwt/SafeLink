@@ -68,6 +68,91 @@ export interface RateLimitResult {
   resetAt: string;
 }
 
+function describeSupabaseConfig(): string {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  let host = 'unset';
+  if (url) {
+    try {
+      host = new URL(url).host;
+    } catch {
+      host = 'invalid-url';
+    }
+  }
+  const keyType = !key
+    ? 'missing'
+    : key.startsWith('sb_secret_')
+      ? 'sb_secret'
+      : key.startsWith('sb_publishable_')
+        ? 'sb_publishable'
+        : key.startsWith('eyJ')
+          ? 'jwt'
+          : 'other';
+  return `host=${host}, keyType=${keyType}`;
+}
+
+async function checkRateLimitViaTable(
+  bucketKey: string,
+  windowSeconds: number,
+  maxRequests: number
+): Promise<RateLimitResult> {
+  const supabase = getSupabaseAdmin();
+  const now = new Date();
+
+  const { data: existing, error: selectError } = await supabase
+    .from('rate_limit_buckets')
+    .select('window_started_at, request_count')
+    .eq('bucket_key', bucketKey)
+    .maybeSingle();
+
+  if (selectError) {
+    return {
+      allowed: false,
+      errored: true,
+      errorMessage: `${selectError.message} [${describeSupabaseConfig()}]`,
+      remaining: 0,
+      resetAt: new Date(now.getTime() + windowSeconds * 1000).toISOString(),
+    };
+  }
+
+  let nextCount = 1;
+  let windowStart = now;
+
+  if (existing) {
+    const prevStart = new Date(existing.window_started_at as string);
+    if (prevStart.getTime() + windowSeconds * 1000 > now.getTime()) {
+      windowStart = prevStart;
+      nextCount = (existing.request_count as number) + 1;
+    }
+  }
+
+  const { error: upsertError } = await supabase.from('rate_limit_buckets').upsert(
+    {
+      bucket_key: bucketKey,
+      window_started_at: windowStart.toISOString(),
+      request_count: nextCount,
+    },
+    { onConflict: 'bucket_key' }
+  );
+
+  if (upsertError) {
+    return {
+      allowed: false,
+      errored: true,
+      errorMessage: `${upsertError.message} [${describeSupabaseConfig()}]`,
+      remaining: 0,
+      resetAt: new Date(windowStart.getTime() + windowSeconds * 1000).toISOString(),
+    };
+  }
+
+  return {
+    allowed: nextCount <= maxRequests,
+    errored: false,
+    remaining: Math.max(maxRequests - nextCount, 0),
+    resetAt: new Date(windowStart.getTime() + windowSeconds * 1000).toISOString(),
+  };
+}
+
 export async function checkRateLimit(
   bucketKey: string,
   windowSeconds: number,
@@ -81,14 +166,7 @@ export async function checkRateLimit(
   });
 
   if (error || !data || !Array.isArray(data) || data.length === 0) {
-    // Fail closed, but surface that the rate-limit store errored so callers return 503 instead of a misleading 429
-    return {
-      allowed: false,
-      errored: true,
-      errorMessage: error?.message ?? 'RATE_LIMIT_STORE_UNAVAILABLE',
-      remaining: 0,
-      resetAt: new Date(Date.now() + windowSeconds * 1000).toISOString(),
-    };
+    return checkRateLimitViaTable(bucketKey, windowSeconds, maxRequests);
   }
 
   const row = data[0] as { allowed: boolean; remaining: number; reset_at: string };
