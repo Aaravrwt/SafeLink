@@ -134,7 +134,11 @@ export async function POST(req: NextRequest) {
         },
         { onConflict: 'session_id,channel,outbox_kind', ignoreDuplicates: true }
       );
-      await processDueOutboxJobs({ sessionId: session.id as string, appOrigin: req.nextUrl.origin });
+      await processDueOutboxJobs({
+        sessionId: session.id as string,
+        immediate: true,
+        appOrigin: req.nextUrl.origin,
+      });
     }
   }
 

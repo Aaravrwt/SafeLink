@@ -72,6 +72,7 @@ export async function GET(
     } else {
       await processDueOutboxJobs({
         sessionId: id,
+        immediate: true,
         appOrigin: req.nextUrl.origin,
       });
     }

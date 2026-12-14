@@ -107,6 +107,7 @@ export async function POST(
         );
       await processDueOutboxJobs({
         sessionId: id,
+        immediate: true,
         appOrigin: req.nextUrl.origin,
       });
     }

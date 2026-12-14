@@ -241,6 +241,13 @@ export async function POST(req: NextRequest) {
   let dispatchAt = row.dispatch_at;
   let alertConfirmedSent = false;
   let dispatchErrorMessage: string | null = null;
+  let deliveries: Array<{
+    channel: string;
+    deliveryStatus: string;
+    provider: string;
+    errorCode: string | null;
+    errorMessage: string | null;
+  }> = [];
 
   if (payload.instant_dispatch && row.session_id && row.status === 'pending_cancel_window') {
     await supabase.rpc('send_now_emergency_session', {
@@ -254,8 +261,9 @@ export async function POST(req: NextRequest) {
     if (dispatchRpcError) {
       dispatchErrorMessage = dispatchRpcError.message;
     } else {
-      await processDueOutboxJobs({
+      deliveries = await processDueOutboxJobs({
         sessionId: row.session_id,
+        immediate: true,
         appOrigin: req.nextUrl.origin,
       });
       const { data: latest } = await supabase
@@ -277,6 +285,7 @@ export async function POST(req: NextRequest) {
       deduplicated: row.deduplicated,
       alertConfirmedSent,
       dispatchError: dispatchErrorMessage,
+      deliveries,
       session: {
         id: row.session_id,
         status: sessionStatus,

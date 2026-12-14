@@ -79,8 +79,9 @@ export async function POST(
     );
   }
 
-  await processDueOutboxJobs({
+  const deliveries = await processDueOutboxJobs({
     sessionId: id,
+    immediate: true,
     appOrigin: req.nextUrl.origin,
   });
 
@@ -96,6 +97,7 @@ export async function POST(
       status: (latest?.status as string | undefined) ?? row.status,
       dispatch_at: row.dispatch_at,
       alertConfirmedSent: true,
+      deliveries,
     },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
   );

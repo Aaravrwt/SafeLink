@@ -52,6 +52,7 @@ export interface DispatchExecutionSummary {
   deliveryStatus: string;
   provider: string;
   errorCode: string | null;
+  errorMessage: string | null;
 }
 
 function getAppUrl(fallbackOrigin?: string): string {
@@ -205,6 +206,7 @@ async function processSingleOutboxJob(
     deliveryStatus: result.deliveryStatus,
     provider: result.provider,
     errorCode: result.errorCode,
+    errorMessage: result.errorMessage,
   };
 }
 
@@ -214,6 +216,7 @@ async function processSingleOutboxJob(
  */
 export async function processDueOutboxJobs(options?: {
   sessionId?: string;
+  immediate?: boolean;
   appOrigin?: string;
   limit?: number;
 }): Promise<DispatchExecutionSummary[]> {
@@ -228,12 +231,17 @@ export async function processDueOutboxJobs(options?: {
       'id, session_id, recipient_id, channel, outbox_kind, outbox_state, delivery_status, attempt_count, max_attempts'
     )
     .eq('outbox_state', 'pending')
-    .lte('next_attempt_at', nowIso)
     .order('next_attempt_at', { ascending: true })
     .limit(options?.limit ?? 15);
 
   if (options?.sessionId) {
     query = query.eq('session_id', options.sessionId);
+  }
+
+  // Skip Vercel-vs-Postgres clock comparison on immediate initial dispatch so sub-second clock skew
+  // never skips freshly queued rows; cron retries still honor next_attempt_at.
+  if (!options?.immediate) {
+    query = query.lte('next_attempt_at', nowIso);
   }
 
   const { data: candidates, error: fetchError } = await query;
@@ -375,5 +383,6 @@ export async function processDueOutboxJobs(options?: {
       summaries.push(item.value);
     }
   }
+  // Fallback to outbox query if deliveries weren't returned directly
   return summaries;
 }

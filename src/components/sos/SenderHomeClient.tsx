@@ -23,6 +23,14 @@ type ScreenPhase =
   | 'cancelled'
   | 'safe_confirmed';
 
+interface DeliveryChannelResult {
+  channel: string;
+  deliveryStatus: string;
+  provider: string;
+  errorCode: string | null;
+  errorMessage?: string | null;
+}
+
 interface ActiveSosState {
   eventId: string;
   idempotencyKey: string;
@@ -37,6 +45,7 @@ interface ActiveSosState {
   secondsRemaining: number;
   serverStatus: string | null;
   errorDetail: string | null;
+  deliveries: DeliveryChannelResult[];
 }
 
 const HOLD_DURATION_MS = 1000;
@@ -335,6 +344,7 @@ export function SenderHomeClient() {
                   ? serverDispatchMs
                   : prev.dispatchAtMs,
                 errorDetail: data.dispatchError ?? null,
+                deliveries: Array.isArray(data.deliveries) ? data.deliveries : prev.deliveries,
               }
             : prev
         );
@@ -386,6 +396,7 @@ export function SenderHomeClient() {
       secondsRemaining: CANCEL_WINDOW_SECONDS,
       serverStatus: 'created_local',
       errorDetail: null,
+      deliveries: [],
     };
 
     setActiveSos(initialSos);
@@ -525,7 +536,13 @@ export function SenderHomeClient() {
         const data = await res.json();
         if (data.alertConfirmedSent) {
           setActiveSos((prev) =>
-            prev ? { ...prev, serverStatus: data.status ?? 'active' } : prev
+            prev
+              ? {
+                  ...prev,
+                  serverStatus: data.status ?? 'active',
+                  deliveries: Array.isArray(data.deliveries) ? data.deliveries : prev.deliveries,
+                }
+              : prev
           );
           setPhase('sent_confirmed');
           return;
@@ -769,6 +786,31 @@ export function SenderHomeClient() {
             Server confirmed event persistence and queued notification channels.
           </p>
           <p className="mt-2 font-mono text-xs text-zinc-400">Event: {activeSos.eventId}</p>
+
+          {activeSos.deliveries.length > 0 && (
+            <div className="mt-4 space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-left text-xs">
+              {activeSos.deliveries.map((d) => (
+                <div key={d.channel}>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold uppercase text-zinc-300">
+                      {d.channel} ({d.provider})
+                    </span>
+                    <span
+                      className={`font-mono ${
+                        d.deliveryStatus === 'failed' ? 'text-amber-300' : 'text-emerald-300'
+                      }`}
+                    >
+                      {d.deliveryStatus}
+                      {d.errorCode ? ` (${d.errorCode})` : ''}
+                    </span>
+                  </div>
+                  {d.errorMessage && (
+                    <p className="mt-0.5 text-[11px] text-amber-200/90">{d.errorMessage}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="mt-6 flex flex-col gap-3">
             <button
