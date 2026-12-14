@@ -183,20 +183,48 @@ export class TwilioTelephonyAdapter implements TelephonyProvider {
     }
 
     try {
-      const response = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Calls.json`,
-        {
+      const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Calls.json`;
+      let response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: this.getAuthHeader(),
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      let json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+      // Some Twilio trial accounts disallow inline Twiml / StatusCallbackEvent parameters.
+      // Retry with minimal standard (To, From, Url) pointing to our TwiML webhook endpoint.
+      if (
+        response.status === 400 &&
+        typeof json.message === 'string' &&
+        json.message.toLowerCase().includes('trial accounts') &&
+        params.statusCallbackUrl
+      ) {
+        const origin = new URL(params.statusCallbackUrl).origin;
+        const minimalForm = new URLSearchParams();
+        minimalForm.set('To', params.toE164);
+        minimalForm.set('From', fromNumber);
+        minimalForm.set(
+          'Url',
+          `${origin}/api/webhooks/twilio-twiml?session_id=${encodeURIComponent(params.sessionId)}`
+        );
+
+        response = await fetch(endpoint, {
           method: 'POST',
           headers: {
             Authorization: this.getAuthHeader(),
             'Content-Type': 'application/x-www-form-urlencoded',
           },
-          body: form.toString(),
+          body: minimalForm.toString(),
           signal: AbortSignal.timeout(8000),
-        }
-      );
+        });
+        json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      }
 
-      const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok) {
         return {
           provider: this.name,
