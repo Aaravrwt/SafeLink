@@ -53,16 +53,22 @@ export async function GET(
     return NextResponse.json({ ok: false, error: 'FORBIDDEN' }, { status: 403 });
   }
 
+  let dispatchErrorMessage: string | null = null;
+
   // If the authoritative server cancel window has elapsed without cancellation,
   // allow the atomic dispatch RPC to queue outbox rows immediately (idempotent & lock-safe).
   if (
     session.status === 'pending_cancel_window' &&
-    Date.parse(session.dispatch_at as string) <= Date.now()
+    Date.parse(session.dispatch_at as string) <= Date.now() + 1000
   ) {
-    await admin.rpc('dispatch_due_emergency_sessions', {
+    const { error: dispatchError } = await admin.rpc('dispatch_due_emergency_sessions', {
       p_worker_id: 'status-poll-handoff',
       p_limit: 5,
     });
+
+    if (dispatchError) {
+      dispatchErrorMessage = dispatchError.message;
+    }
 
     const refreshed = await admin
       .from('emergency_sessions')
@@ -102,6 +108,7 @@ export async function GET(
       },
       outboxQueuedCount: outboxCount ?? 0,
       alertConfirmedSent: isSentConfirmed,
+      dispatchError: dispatchErrorMessage,
     },
     { status: 200, headers: { 'Cache-Control': 'no-store' } }
   );

@@ -60,6 +60,11 @@ export async function POST(
     return NextResponse.json({ ok: false, error: row.error_code }, { status });
   }
 
+  await admin.rpc('dispatch_due_emergency_sessions', {
+    p_worker_id: 'send-now-handoff',
+    p_limit: 5,
+  });
+
   return NextResponse.json(
     {
       ok: true,

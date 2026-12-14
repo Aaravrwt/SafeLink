@@ -32,6 +32,7 @@ interface ActiveSosState {
   location: CachedLocationReading | null;
   clientCreatedAt: string;
   serverConfirmedPersistence: boolean;
+  serverClockOffsetMs: number;
   dispatchAtMs: number;
   secondsRemaining: number;
   serverStatus: string | null;
@@ -168,11 +169,15 @@ export function SenderHomeClient() {
 
   const pollServerConfirmation = useCallback(async (sos: ActiveSosState) => {
     setPhase('confirming');
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    let lastError: string | null = null;
+    for (let attempt = 0; attempt < 15; attempt += 1) {
       try {
         const res = await fetch(`/api/sos/${sos.eventId}`, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
+          if (data.dispatchError) {
+            lastError = `Server dispatch error: ${data.dispatchError}`;
+          }
           if (data.alertConfirmedSent) {
             await saveLocalSosEvent({
               event_id: sos.eventId,
@@ -202,7 +207,7 @@ export function SenderHomeClient() {
       } catch {
         // Retry briefly before falling back to NOT YET SENT
       }
-      await new Promise((r) => setTimeout(r, 600));
+      await new Promise((r) => setTimeout(r, 800));
     }
 
     await saveLocalSosEvent({
@@ -219,6 +224,9 @@ export function SenderHomeClient() {
       dispatch_at: new Date(sos.dispatchAtMs).toISOString(),
       updated_at: new Date().toISOString(),
     });
+    if (lastError) {
+      setActiveSos((prev) => (prev ? { ...prev, errorDetail: lastError } : prev));
+    }
     setPhase('not_yet_sent');
   }, []);
 
@@ -232,7 +240,8 @@ export function SenderHomeClient() {
       const current = activeSosRef.current;
       if (!current) return;
 
-      const remainingMs = current.dispatchAtMs - Date.now();
+      const estimatedServerNowMs = Date.now() + current.serverClockOffsetMs;
+      const remainingMs = current.dispatchAtMs - estimatedServerNowMs;
       const nextSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
 
       if (remainingMs <= 0) {
@@ -292,7 +301,11 @@ export function SenderHomeClient() {
           return false;
         }
 
+        const serverReceivedMs = Date.parse(data.session.server_received_at);
         const serverDispatchMs = Date.parse(data.session.dispatch_at);
+        const clockOffsetMs = Number.isFinite(serverReceivedMs)
+          ? serverReceivedMs - Date.now()
+          : 0;
         await saveLocalSosEvent({
           event_id: sos.eventId,
           idempotency_key: sos.idempotencyKey,
@@ -314,6 +327,7 @@ export function SenderHomeClient() {
                 ...prev,
                 serverConfirmedPersistence: true,
                 serverStatus: data.session.status,
+                serverClockOffsetMs: clockOffsetMs,
                 dispatchAtMs: Number.isFinite(serverDispatchMs)
                   ? serverDispatchMs
                   : prev.dispatchAtMs,
@@ -361,6 +375,7 @@ export function SenderHomeClient() {
       location: cachedLoc,
       clientCreatedAt: nowIso,
       serverConfirmedPersistence: false,
+      serverClockOffsetMs: 0,
       dispatchAtMs: Date.now() + CANCEL_WINDOW_SECONDS * 1000,
       secondsRemaining: CANCEL_WINDOW_SECONDS,
       serverStatus: 'created_local',
